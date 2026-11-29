@@ -528,6 +528,34 @@ await step('"בינינו": Dana sent part of what she owes, I paid for her; edi
   if (await page.locator('button.fab', { hasText: 'הוצאה חדשה' }).count() !== 1) throw new Error('the add button');
 });
 
+// 8.103.0 (the owner's ask): a tap on Dana opens exactly what is between us.
+await step('"בינינו": a tap on Dana: each expense and payment between us, and their sum', async () => {
+  for (let i = 0; i < 4 && await page.locator('.modal-overlay').count(); i++) {
+    await page.locator('.modal-overlay button[aria-label="סגור"]').last().click();
+    await page.waitForTimeout(450);
+  }
+  await page.getByRole('radio', { name: 'בינינו' }).click();
+  const view = page.locator('.pay-view');
+  const danaRow = view.locator('.expense-row.settle', { hasText: 'דנה' }).first();
+  const value = await danaRow.locator('.expense-row-value').innerText();
+  await danaRow.getByRole('button', { name: 'הפירוט עם דנה' }).click();
+  const sheet = page.locator('.modal-content', { has: page.locator('.pair-sheet') });
+  await has(sheet, 'בינך לבין דנה');
+  await has(sheet.locator('.pair-head'), 'מעביר/ה לך');
+  if (await sheet.locator('.pair-line:not(.done)').count() !== 3) throw new Error('not 2 expenses and a transfer');
+  const sent = sheet.locator('.pair-line', { hasText: 'דנה העביר/ה לי' });
+  await has(sent, '€30');
+  await has(sent, 'ביט');
+  await has(sent.locator('.pair-line-value.down'), '−');
+  await has(sheet.locator('.pair-line-value.up').first(), '+');
+  await has(sheet.locator('.pair-line', { hasText: 'מקדמה למלון' }), 'שילמת ₪1,450');
+  await has(sheet.locator('.pair-total'), value);
+  await sheet.getByRole('button', { name: /^קיבלתי/ }).waitFor();
+  await shot('dark-12b-pair-detail');
+  await sheet.locator('button[aria-label="סגור"]').click();
+  await sheet.waitFor({ state: 'detached' });
+});
+
 // 8.80.0: "קיבלתי" asks how much came back, and a note.
 await step('"קיבלתי": part of it is a transfer with its note; all of it with a note closes it and keeps it', async () => {
   for (let i = 0; i < 4 && await page.locator('.modal-overlay').count(); i++) {

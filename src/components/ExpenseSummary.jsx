@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronDown, ArrowLeft, Check, Users, User, Tags, Coins, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronDown, ArrowLeft, Check, Users, User, Tags, Coins, RotateCcw, HandCoins, Banknote } from 'lucide-react';
 import Sheet, { Segmented } from '../ui/Sheet';
 import { CategoryDisc } from '../ui/kit';
-import { SETTLED } from '../lib/expenseSummary';
-import { expenseCategoryStyle, getCurrencyInfo, shekels, money } from './expenseStyle';
+import { SETTLED, PAY_GAVE } from '../lib/expenseSummary';
+import { expenseCategoryStyle, getCurrencyInfo, shekels, money, expenseLabel, expenseDay } from './expenseStyle';
 
 /* The expenses tab's numbers (src/lib/expenseSummary.js), twice:
    ExpenseHero, the card over the list — the total, big, the split by
@@ -268,6 +268,8 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
   const gave = withMe.reduce((n, p) => n + Math.max(-p.back, 0), 0);
   const backNote = [got >= SETTLED && `קיבלת ${shekels(got)}`, gave >= SETTLED && `העברת ${shekels(gave)}`].filter(Boolean).join(' · ');
   const tone = allPaid ? 'up' : even ? '' : balance > 0 ? 'up' : 'down';
+  const [detail, setDetail] = useState(null);   // uid whose lines are open
+  const shown = detail && withMe.find(p => p.uid === detail);
   return (
     <div className={`expense-balance${tone ? ' ' + tone : ''}`}>
       <span className="expense-balance-label">ההתחשבנות שלך</span>
@@ -293,6 +295,8 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
         const part = sent >= SETTLED && debt >= SETTLED ? Math.min(sent / debt, 1) : null;
         return (
           <span key={p.uid} className="expense-row settle">
+            <button type="button" className="settle-open" onClick={() => setDetail(p.uid)} aria-haspopup="dialog"
+              aria-label={`הפירוט עם ${name(p.uid)}`}>
             <MemberAvatar profile={getPayerProfile(p.uid)} size={32} />
             <span className="expense-row-main">
               <span className={`expense-row-name${getPayerProfile(p.uid)?.former ? ' person-former' : ''}`}>{name(p.uid)}</span>
@@ -304,6 +308,8 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
                 </span>
               )}
             </span>
+            <ChevronLeft size={16} className="settle-open-chev" aria-hidden="true" />
+            </button>
             <span className="expense-row-end">
               <span className={`expense-row-value${toMe ? ' up' : fromMe ? ' down' : ''}`}>{shekels(p.balance)}</span>
               <PaidButton items={p.open}
@@ -317,6 +323,8 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
       })}
       {closed.map(p => (
         <span key={p.uid} className="expense-row settle done">
+          <button type="button" className="settle-open" onClick={() => setDetail(p.uid)} aria-haspopup="dialog"
+            aria-label={`הפירוט עם ${name(p.uid)}`}>
           <MemberAvatar profile={getPayerProfile(p.uid)} size={32} />
           <span className="expense-row-main">
             <span className="expense-row-name">{name(p.uid)}</span>
@@ -325,6 +333,8 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
               {p.back >= 0 ? `שילם/ה לך ${shekels(p.back)}` : `שילמת ${shekels(p.back)}`}
             </span>
           </span>
+          <ChevronLeft size={16} className="settle-open-chev" aria-hidden="true" />
+          </button>
           {onMark && canMark?.(p.closed) && (
             <button type="button" className="settle-undo" onClick={() => onMark(p.closed, false)}
               aria-label={`ביטול הסימון ששולם, ${name(p.uid)}`} title="ביטול הסימון">
@@ -341,7 +351,108 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
             : emptyText || 'עוד אין הוצאות שחולקו. ב"חלוקה" בטופס בוחרים עם מי מתחלקים'}
         </span>
       )}
+      {shown && (
+        <PairSheet pair={shown} name={name(shown.uid)} profile={getPayerProfile(shown.uid)} currentUid={currentUid}
+          onMark={onMark} canMark={canMark} onSettle={onSettle} onClose={() => setDetail(null)} />
+      )}
     </div>
+  );
+}
+
+// "מה בדיוק" (8.103.0, the owner's ask): a tap on someone in my settling
+// up opens what is between us, line by line: each split expense (my part
+// or theirs) and each payment, what is still open first and its sum, then
+// what was paid back. pair: a withMe entry (its lines, above 0 when it is
+// theirs to pay).
+function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle, onClose }) {
+  const at = (l) => String(l.doc?.createdAt ?? '');
+  const byDate = (a, b) => at(b).localeCompare(at(a));
+  const open = pair.lines.filter(l => l.open).sort(byDate);
+  const done = pair.lines.filter(l => !l.open).sort(byDate);
+  const toMe = pair.balance >= SETTLED;
+  const fromMe = pair.balance <= -SETTLED;
+  const who = (id) => (id === currentUid ? 'אני' : name);
+  const toName = /^[֐-׿]/.test(name || '') ? `ל${name}` : `ל־${name}`;
+
+  const line = (l) => {
+    const d = l.doc || {};
+    let Icon; let color; let title; let sub;
+    if (l.expenseId) {
+      ({ Icon, color } = expenseCategoryStyle(d.category));
+      title = expenseLabel(d);
+      // Its part in the currency paid, when that is not shekels (the
+      // value at the end is).
+      const part = d.currency !== 'ILS' && `${l.ils >= 0 ? 'החלק של ' + name : 'החלק שלך'} ${money(Math.round(d.amount * l.frac * 100) / 100, d.currency)}`;
+      sub = [l.ils >= 0 ? `שילמת ${money(d.amount, d.currency)}` : `${name} שילם/ה ${money(d.amount, d.currency)}`, part]
+        .filter(Boolean).join(' · ');
+    } else {
+      const gave = d.kind === PAY_GAVE;
+      Icon = gave ? Banknote : HandCoins;
+      color = gave ? '#22A45D' : '#F59E0B';
+      const mine = d.from === currentUid;
+      title = gave ? (mine ? `העברתי ${toName}` : `${who(d.from)} העביר/ה לי`)
+        : (mine ? `שילמתי על ${name}` : `${who(d.from)} שילם/ה עליי`);
+      sub = [d.note, money(d.amount, d.currency)].filter(Boolean).join(' · ');
+    }
+    const day = expenseDay(d.createdAt);
+    return (
+      <div key={l.expenseId ? `e${l.expenseId}` : `p${l.paymentId}`} className={`pair-line${l.open ? '' : ' done'}`}>
+        <CategoryDisc color={color} size={36} muted={!l.open}><Icon size={16} /></CategoryDisc>
+        <span className="pair-line-main">
+          <span className="pair-line-title">{title}</span>
+          <span className="pair-line-sub">{[day, sub].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className={`pair-line-value${!l.open ? '' : l.ils >= 0 ? ' up' : ' down'}`}>
+          {`${l.ils >= 0 ? '+' : '−'}${shekels(l.ils)}`}
+        </span>
+      </div>
+    );
+  };
+
+  return (
+    <Sheet title={`בינך לבין ${name}`} onClose={onClose} style={{ maxHeight: '92vh' }}>
+      {({ close }) => (
+        <div className="pair-sheet">
+          <div className={`pair-head${toMe ? ' up' : fromMe ? ' down' : ''}`}>
+            <MemberAvatar profile={profile} size={40} />
+            <span className="pair-head-main">
+              <span className="pair-head-value">
+                {toMe ? `${name} מעביר/ה לך ${shekels(pair.balance)}` : fromMe ? `עליך להעביר ${toName} ${shekels(pair.balance)}` : 'מאוזן'}
+              </span>
+              <span className="pair-head-sub">+ מה שמגיע לך · − מה שעליך</span>
+            </span>
+          </div>
+          {open.length > 0 && (
+            <section className="pair-group">
+              <span className="pair-group-title">{`פתוח (${open.length})`}</span>
+              {open.map(line)}
+              <div className="pair-total">
+                <span>סה"כ</span>
+                <span className={toMe ? 'up' : fromMe ? 'down' : ''}>{`${pair.balance >= 0 ? '+' : '−'}${shekels(pair.balance)}`}</span>
+              </div>
+            </section>
+          )}
+          {done.length > 0 && (
+            <section className="pair-group">
+              <span className="pair-group-title">{`כבר שולם (${done.length})`}</span>
+              {done.map(line)}
+            </section>
+          )}
+          {(toMe || fromMe) && onMark && canMark?.(pair.open) && (
+            <div className="sheet-footer">
+              <button type="button" className="btn-primary" onClick={() => {
+                const settle = toMe ? { debtor: pair.uid, creditor: currentUid, balance: pair.balance }
+                  : { debtor: currentUid, creditor: pair.uid, balance: -pair.balance };
+                close();
+                if (onSettle) onSettle({ ...settle, items: pair.open }); else onMark(pair.open, true);
+              }}>
+                {toMe ? `קיבלתי ${shekels(pair.balance)}` : `העברתי ${shekels(pair.balance)}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </Sheet>
   );
 }
 
