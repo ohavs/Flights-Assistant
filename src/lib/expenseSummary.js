@@ -170,7 +170,7 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
   const ledger = {};
   const pairOf = (x, y) => {
     const [a, b] = x < y ? [x, y] : [y, x];
-    return (ledger[`${a}\u0000${b}`] ||= { a, b, net: 0, back: 0, debt: 0, moved: 0, open: [], closed: [] });
+    return (ledger[`${a}\u0000${b}`] ||= { a, b, net: 0, back: 0, debt: 0, moved: 0, open: [], closed: [], lines: [] });
   };
   let splits = 0;
   let back = 0;
@@ -190,6 +190,7 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
       const pair = pairOf(payer, id);
       const sign = pair.a === payer ? 1 : -1;
       const item = { expenseId: e.id, id };
+      pair.lines.push({ expenseId: e.id, doc: e, ils: sign * part, frac, open: !paid });
       if (paid) { pair.back += sign * part; pair.closed.push(item); }
       else { pair.net += sign * part; pair.debt += sign * part; pair.open.push(item); }
       if (paid) { back += part; continue; }
@@ -206,6 +207,7 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
     const sign = pair.a === m.from ? 1 : -1;
     const item = { paymentId: m.id };
     const gave = m.kind === PAY_GAVE;
+    pair.lines.push({ paymentId: m.id, doc: m, ils: sign * v, open: !m.settled });
     if (m.settled) {
       if (!gave) { pair.back += sign * v; back += v; }
       pair.closed.push(item);
@@ -245,6 +247,9 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
         return {
           uid: p.a === currentUid ? p.b : p.a, balance: sign * p.net, back: sign * p.back,
           debt: sign * p.debt, moved: sign * p.moved, open: p.open, closed: p.closed,
+          // What makes it up (8.103.0): each expense and payment, above 0
+          // when it is the other's to pay; part, of the expense's amount.
+          lines: p.lines.map(l => ({ ...l, ils: sign * l.ils })),
         };
       })
       .sort((x, y) => (y.open.length > 0) - (x.open.length > 0)
