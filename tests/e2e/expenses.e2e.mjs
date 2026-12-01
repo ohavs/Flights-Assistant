@@ -601,6 +601,51 @@ await step('"קיבלתי": part of it is a transfer with its note; all of it wi
   await shot('dark-14-settle-all');
 });
 
+// 8.104.0 (the owner's ask): a "קיבלתי" by mistake is undone also when
+// something new with them is open again, not only from the closed row.
+await step('"קיבלתי" by mistake: undone from an open row, the transfer it wrote goes, the toast puts it back', async () => {
+  const view = page.locator('.pay-view');
+  const num = (t) => Number(t.replace(/[^\d.]/g, ''));
+  const until = async (fn, what) => {
+    for (let i = 0; i < 30; i++) { if (await fn()) return; await page.waitForTimeout(200); }
+    throw new Error(what);
+  };
+  // Something new with Dana after the close: I paid ₪40 for her.
+  await put('trips/exp/payments/pay-after', {
+    kind: 'for', from: me, to: dana, amount: 40, currency: 'ILS', note: 'אחרי הסגירה', settled: false,
+    createdAt: '2026-11-05T10:00:00.000Z', createdBy: me,
+  });
+  const danaRow = view.locator('.expense-row.settle:not(.done)', { hasText: 'דנה' });
+  await has(danaRow.locator('.expense-row-value'), '₪40');
+  await has(danaRow.locator('.settle-back'), 'כבר קיבלת');
+  await shot('dark-14b-settle-back');
+  const closing = view.locator('.list-card', { hasText: 'בהעברה בנקאית' });
+  await closing.waitFor();
+  await danaRow.getByRole('button', { name: 'ביטול הסימון ששולם, דנה' }).click();
+  const toast = page.locator('.toast', { hasText: 'החשבון עם דנה נפתח שוב' });
+  await toast.waitFor();
+  // Open again as before the close: what Dana sent before it still counts, the
+  // transfer the close wrote is gone.
+  await closing.waitFor({ state: 'detached' });
+  await until(async () => num(await danaRow.locator('.expense-row-value').innerText()) > 40, 'not open again');
+  if (await danaRow.locator('.settle-back').count()) throw new Error('still marked paid');
+  await has(danaRow.locator('.settle-progress-text'), 'הועברו');
+  await shot('dark-14c-settle-undone');
+  // The toast's "ביטול": closed again, the transfer back with its note.
+  await toast.getByRole('button', { name: 'ביטול' }).click();
+  await closing.waitFor();
+  await has(closing, 'נסגר');
+  await until(async () => (await danaRow.locator('.expense-row-value').innerText()).includes('₪40'), 'not closed again');
+  await has(danaRow.locator('.settle-back'), 'כבר קיבלת');
+  // The same undo over "כבר שולם" in what is between us.
+  await danaRow.getByRole('button', { name: 'הפירוט עם דנה' }).click();
+  const pair = page.locator('.pair-sheet');
+  await pair.locator('.pair-group-head', { hasText: 'כבר שולם' }).getByRole('button', { name: 'ביטול הסימון ששולם, דנה' }).waitFor();
+  await page.locator('.modal-overlay', { has: pair }).getByRole('button', { name: 'סגור' }).click();
+  await pair.waitFor({ state: 'detached' });
+  await fetch(`${DB}/trips/exp/payments/pay-after`, { method: 'DELETE', headers: admin });
+});
+
 // 8.80.0 (the owner's ask): each sees only their own settling up; the
 // owner sees it all. Dana is an editor here.
 await step('Dana: only her payments, and no one else\'s "מי מעביר למי"', async () => {

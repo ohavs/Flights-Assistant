@@ -255,7 +255,8 @@ function Settle({ transfers, splits, back, currentUid, getPayerProfile, onMark, 
 // Mine: where I stand, then each one I split with — what is open between
 // us, netted both ways, and "קיבלתי"/"העברתי" to close it. The headline
 // is what is still open: "הכל שולם" once nothing is, and what was paid
-// back already under it. Those all paid back stay under it, a tap to undo.
+// back already under it. Those all paid back stay under it, a tap to undo;
+// one still open says what was paid already, with its own undo (8.104.0).
 // Also the top of "בינינו" (PaymentsPanel.jsx), where a transfer shows as
 // "הועברו X מתוך Y" under the row.
 export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, canMark, onSettle, currentUid, emptyText }) {
@@ -288,7 +289,6 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
           nExp > 0 && plural(nExp, 'הוצאה אחת', 'הוצאות'),
           nPay > 0 && plural(nPay, 'רישום אחד', 'רישומים'),
         ].filter(Boolean);
-        if (Math.abs(p.back) >= SETTLED) sub.push(`${shekels(p.back)} כבר שולם`);
         // A transfer against the debt: how much of it went already.
         const debt = Math.abs(p.debt || 0);
         const sent = Math.sign(p.moved || 0) === -Math.sign(p.debt || 0) ? Math.abs(p.moved || 0) : 0;
@@ -318,6 +318,24 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
                 settle={toMe ? { debtor: p.uid, creditor: currentUid, balance: p.balance }
                   : fromMe ? { debtor: currentUid, creditor: p.uid, balance: -p.balance } : null} />
             </span>
+            {/* What was marked paid already, and a way back (8.104.0):
+                a mistaken "קיבלתי" is undone here too, not only once
+                everything with them is closed. */}
+            {p.closed.length > 0 && (
+              <span className="settle-back">
+                <Check size={12} strokeWidth={3} aria-hidden="true" />
+                <span className="settle-back-text">
+                  {Math.abs(p.back) < SETTLED ? 'סומן ששולם' : p.back > 0 ? `כבר קיבלת ${shekels(p.back)}` : `כבר העברת ${shekels(p.back)}`}
+                </span>
+                {onMark && canMark?.(p.closed) && (
+                  <button type="button" className="settle-back-undo" onClick={() => onMark(p.closed, false, name(p.uid))}
+                    aria-label={`ביטול הסימון ששולם, ${name(p.uid)}`} title="ביטול הסימון">
+                    <RotateCcw size={12} aria-hidden="true" />
+                    ביטול
+                  </button>
+                )}
+              </span>
+            )}
           </span>
         );
       })}
@@ -336,7 +354,7 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
           <ChevronLeft size={16} className="settle-open-chev" aria-hidden="true" />
           </button>
           {onMark && canMark?.(p.closed) && (
-            <button type="button" className="settle-undo" onClick={() => onMark(p.closed, false)}
+            <button type="button" className="settle-undo" onClick={() => onMark(p.closed, false, name(p.uid))}
               aria-label={`ביטול הסימון ששולם, ${name(p.uid)}`} title="ביטול הסימון">
               <RotateCcw size={14} aria-hidden="true" />
               ביטול
@@ -434,7 +452,16 @@ function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle,
           )}
           {done.length > 0 && (
             <section className="pair-group">
-              <span className="pair-group-title">{`כבר שולם (${done.length})`}</span>
+              <span className="pair-group-head">
+                <span className="pair-group-title">{`כבר שולם (${done.length})`}</span>
+                {onMark && canMark?.(pair.closed) && (
+                  <button type="button" className="settle-back-undo" onClick={() => onMark(pair.closed, false, name)}
+                    aria-label={`ביטול הסימון ששולם, ${name}`} title="ביטול הסימון">
+                    <RotateCcw size={12} aria-hidden="true" />
+                    ביטול
+                  </button>
+                )}
+              </span>
               {done.map(line)}
             </section>
           )}
