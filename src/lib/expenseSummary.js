@@ -190,7 +190,7 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
       const pair = pairOf(payer, id);
       const sign = pair.a === payer ? 1 : -1;
       const item = { expenseId: e.id, id };
-      pair.lines.push({ expenseId: e.id, doc: e, ils: sign * part, frac, open: !paid });
+      pair.lines.push({ expenseId: e.id, id, doc: e, ils: sign * part, frac, open: !paid });
       if (paid) { pair.back += sign * part; pair.closed.push(item); }
       else { pair.net += sign * part; pair.debt += sign * part; pair.open.push(item); }
       if (paid) { back += part; continue; }
@@ -258,20 +258,33 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
   };
 }
 
-// Undoing "קיבלתי"/"העברתי" (8.104.0, the owner's ask): what was marked
-// paid with someone opens again, as it was before. A transfer the close
-// itself wrote down (closing: "all of it" with a note or another currency)
-// is how it was paid, so it goes; any other opens again, a transfer sent
-// before the close among them. items: the pair's closed; payments: the
-// trip's. reopen: the items to open again; drop: the payments to delete.
-export function reopenPlan(items, payments) {
-  const byId = new Map((payments || []).map(m => [m.id, m]));
-  const reopen = [];
-  const drop = [];
-  for (const item of items || []) {
-    const m = item.paymentId ? byId.get(item.paymentId) : null;
-    if (m && m.kind === PAY_GAVE && m.closing) drop.push(m);
-    else reopen.push(item);
+// Undoing a settle (8.105.0, the owner's ask: undoing everything at once
+// lost what was really paid before). "קיבלתי"/"העברתי" for all of it
+// writes a closed transfer that keeps what it closed (`closes`); undoing
+// it opens exactly those again and deletes it, and what was closed before
+// it stays closed. A transfer for part of it is open: undoing it deletes
+// it. One line: { expenseId, id } or { paymentId, doc } with `open`, as in
+// a pair's lines. reopen: the items to open again; drop: the payments to
+// delete; null when there is nothing to undo. Anything closed with no such
+// transfer (before 8.105.0, or "סגירה" with nothing owed) opens one line
+// at a time.
+export function undoOf(line) {
+  if (!line) return null;
+  const m = line.paymentId ? line.doc : null;
+  if (m && m.kind === PAY_GAVE) {
+    if (!m.settled) return { reopen: [], drop: [m] };
+    if (Array.isArray(m.closes)) return { reopen: m.closes, drop: [m] };
+    return null;   // how a debt was paid, with nothing to say what
   }
-  return { reopen, drop };
+  if (line.open) return null;
+  return { reopen: [line.expenseId ? { expenseId: line.expenseId, id: line.id } : { paymentId: line.paymentId }], drop: [] };
+}
+
+// The newest settle with someone that can be undone as a whole: a
+// transfer for part of it, or one that closed it all. pair: a withMe entry.
+export function lastSettle(pair) {
+  const at = (l) => String(l.doc?.createdAt ?? '');
+  return (pair?.lines || [])
+    .filter(l => l.paymentId && l.doc?.kind === PAY_GAVE && (l.open || Array.isArray(l.doc.closes)))
+    .sort((a, b) => at(b).localeCompare(at(a)))[0] || null;
 }

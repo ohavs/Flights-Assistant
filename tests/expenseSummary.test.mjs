@@ -3,7 +3,7 @@
 //   node --test tests/expenseSummary.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expenseSummary, splitGroup, shareOf, paidExpenses, allocateSplit, splitParts, paidBack, reopenPlan } from '../src/lib/expenseSummary.js';
+import { expenseSummary, splitGroup, shareOf, paidExpenses, allocateSplit, splitParts, paidBack, undoOf, lastSettle } from '../src/lib/expenseSummary.js';
 
 const rates = { EUR: 1, ILS: 4, USD: 1 };   // €1 = ₪4 = $1
 const ex = (amount, currency, extra = {}) => ({ amount, currency, category: 'כללי', createdAt: '2026-11-13T10:00:00.000Z', ...extra });
@@ -280,23 +280,39 @@ test('payments alone: no expenses, still who owes whom; bad ones are left out', 
   assert.deepEqual(s.transfers.map(t => [t.from, t.to, Math.round(t.amount)]), [['b', 'a', 50]]);
 });
 
-test('undoing "קיבלתי": all of it opens again; the transfer the close wrote goes', () => {
+test('undoing "קיבלתי": only the newest, exactly what it closed; what was paid before stays', () => {
+  // e1: b owes a 200, closed with p2 (all of it, 150 after p1 for part).
+  // Later e2 (b owes a 50) closed with p3. A transfer for part, p4, after.
   const payments = [
-    pay('p1', 'b', 'a', 50, 'ILS', 'gave', { settled: true }),
-    pay('p2', 'b', 'a', 350, 'ILS', 'gave', { settled: true, closing: true }),
-    pay('p3', 'a', 'b', 100, 'ILS', 'for', { settled: true }),
+    pay('p1', 'b', 'a', 50, 'ILS', 'gave', { settled: true, createdAt: '2026-11-01T10:00:00Z' }),
+    pay('p2', 'b', 'a', 150, 'ILS', 'gave', { settled: true, closing: true, createdAt: '2026-11-02T10:00:00Z',
+      closes: [{ expenseId: 'e1', id: 'b' }, { paymentId: 'p1' }] }),
+    pay('p3', 'b', 'a', 50, 'ILS', 'gave', { settled: true, closing: true, createdAt: '2026-11-03T10:00:00Z',
+      closes: [{ expenseId: 'e2', id: 'b' }] }),
   ];
-  const s = expenseSummary([ex(400, 'ILS', { id: 'e1', paidBy: 'a', splitWith: ['b'], splitPaid: ['b'] })], {
-    rates, members: ['a', 'b'], currentUid: 'a', payments,
-  });
-  const b = s.withMe.find(p => p.uid === 'b');
-  const { reopen, drop } = reopenPlan(b.closed, payments);
-  assert.deepEqual(drop.map(m => m.id), ['p2']);
-  assert.deepEqual(reopen, [{ expenseId: 'e1', id: 'b' }, { paymentId: 'p1' }, { paymentId: 'p3' }]);
-  // Opened again: 200 + 100 owed, 50 of it sent before the close.
-  const after = expenseSummary([ex(400, 'ILS', { id: 'e1', paidBy: 'a', splitWith: ['b'] })], {
-    rates, members: ['a', 'b'], currentUid: 'a',
-    payments: [{ ...payments[0], settled: false }, { ...payments[2], settled: false }],
-  });
-  assert.equal(Math.round(after.withMe.find(p => p.uid === 'b').balance), 250);
+  const expenses = [
+    ex(400, 'ILS', { id: 'e1', paidBy: 'a', splitWith: ['b'], splitPaid: ['b'] }),
+    ex(100, 'ILS', { id: 'e2', paidBy: 'a', splitWith: ['b'], splitPaid: ['b'] }),
+    ex(60, 'ILS', { id: 'e3', paidBy: 'a', splitWith: ['b'] }),
+  ];
+  const b = (pays) => expenseSummary(expenses, { rates, members: ['a', 'b'], currentUid: 'a', payments: pays }).withMe[0];
+  // The newest is p3: undoing it opens e2 alone and deletes p3.
+  const last = lastSettle(b(payments));
+  assert.equal(last.paymentId, 'p3');
+  assert.deepEqual(undoOf(last), { reopen: [{ expenseId: 'e2', id: 'b' }], drop: [payments[2]] });
+  // A transfer for part of it, newer: that one first, deleted.
+  const p4 = pay('p4', 'b', 'a', 20, 'ILS', 'gave', { createdAt: '2026-11-04T10:00:00Z' });
+  const withP4 = lastSettle(b([...payments, p4]));
+  assert.equal(withP4.paymentId, 'p4');
+  assert.deepEqual(undoOf(withP4), { reopen: [], drop: [p4] });
+  // p2 opens e1 and p1 again: p1 counts as sent again, so 200 - 50.
+  const p2 = b(payments).lines.find(l => l.paymentId === 'p2');
+  assert.deepEqual(undoOf(p2).reopen, [{ expenseId: 'e1', id: 'b' }, { paymentId: 'p1' }]);
+  // One line closed with no transfer that says so opens alone; an open one,
+  // or a closed transfer with nothing to say what it closed, has nothing.
+  const lines = b(payments).lines;
+  assert.deepEqual(undoOf(lines.find(l => l.expenseId === 'e1')), { reopen: [{ expenseId: 'e1', id: 'b' }], drop: [] });
+  assert.equal(undoOf(lines.find(l => l.expenseId === 'e3')), null);
+  assert.equal(undoOf(lines.find(l => l.paymentId === 'p1')), null);
+  assert.equal(lastSettle({ lines: [] }), null);
 });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronDown, ArrowLeft, Check, Users, User, Tags, Coins, RotateCcw, HandCoins, Banknote } from 'lucide-react';
 import Sheet, { Segmented } from '../ui/Sheet';
 import { CategoryDisc } from '../ui/kit';
-import { SETTLED, PAY_GAVE } from '../lib/expenseSummary';
+import { SETTLED, PAY_GAVE, undoOf, lastSettle } from '../lib/expenseSummary';
 import { expenseCategoryStyle, getCurrencyInfo, shekels, money, expenseLabel, expenseDay } from './expenseStyle';
 
 /* The expenses tab's numbers (src/lib/expenseSummary.js), twice:
@@ -259,7 +259,7 @@ function Settle({ transfers, splits, back, currentUid, getPayerProfile, onMark, 
 // one still open says what was paid already, with its own undo (8.104.0).
 // Also the top of "בינינו" (PaymentsPanel.jsx), where a transfer shows as
 // "הועברו X מתוך Y" under the row.
-export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, canMark, onSettle, currentUid, emptyText }) {
+export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, canMark, onSettle, onUndo, canUndo, currentUid, emptyText }) {
   const name = (uid) => getPayerProfile(uid)?.displayName || getPayerProfile(uid)?.email || 'משתתף';
   const even = Math.abs(balance) < SETTLED;
   const open = withMe.filter(p => p.open.length);
@@ -269,6 +269,20 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
   const gave = withMe.reduce((n, p) => n + Math.max(-p.back, 0), 0);
   const backNote = [got >= SETTLED && `קיבלת ${shekels(got)}`, gave >= SETTLED && `העברת ${shekels(gave)}`].filter(Boolean).join(' · ');
   const tone = allPaid ? 'up' : even ? '' : balance > 0 ? 'up' : 'down';
+  // The newest settle with them, undone (lastSettle, 8.105.0).
+  const undoButton = (p, className) => {
+    const last = lastSettle(p);
+    const plan = undoOf(last);
+    if (!plan || !onUndo || !canUndo?.(plan)) return null;
+    const what = `${settleTitle(last.doc, currentUid, name(p.uid))} ${money(last.doc.amount, last.doc.currency)}`;
+    return (
+      <button type="button" className={className} onClick={() => onUndo(plan, what)}
+        aria-label={`ביטול האחרון עם ${name(p.uid)}: ${what}`} title={`ביטול: ${what}`}>
+        <RotateCcw size={className === 'settle-undo' ? 14 : 12} aria-hidden="true" />
+        {`ביטול ${money(last.doc.amount, last.doc.currency)}`}
+      </button>
+    );
+  };
   const [detail, setDetail] = useState(null);   // uid whose lines are open
   const shown = detail && withMe.find(p => p.uid === detail);
   return (
@@ -293,6 +307,7 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
         const debt = Math.abs(p.debt || 0);
         const sent = Math.sign(p.moved || 0) === -Math.sign(p.debt || 0) ? Math.abs(p.moved || 0) : 0;
         const part = sent >= SETTLED && debt >= SETTLED ? Math.min(sent / debt, 1) : null;
+        const undo = undoButton(p, 'settle-back-undo');
         return (
           <span key={p.uid} className="expense-row settle">
             <button type="button" className="settle-open" onClick={() => setDetail(p.uid)} aria-haspopup="dialog"
@@ -318,22 +333,17 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
                 settle={toMe ? { debtor: p.uid, creditor: currentUid, balance: p.balance }
                   : fromMe ? { debtor: currentUid, creditor: p.uid, balance: -p.balance } : null} />
             </span>
-            {/* What was marked paid already, and a way back (8.104.0):
-                a mistaken "קיבלתי" is undone here too, not only once
-                everything with them is closed. */}
-            {p.closed.length > 0 && (
+            {/* What was paid already, and undoing the newest settle with
+                them (8.105.0): only that one, what was paid before stays. */}
+            {(Math.abs(p.back) >= SETTLED || undo) && (
               <span className="settle-back">
-                <Check size={12} strokeWidth={3} aria-hidden="true" />
-                <span className="settle-back-text">
-                  {Math.abs(p.back) < SETTLED ? 'סומן ששולם' : p.back > 0 ? `כבר קיבלת ${shekels(p.back)}` : `כבר העברת ${shekels(p.back)}`}
-                </span>
-                {onMark && canMark?.(p.closed) && (
-                  <button type="button" className="settle-back-undo" onClick={() => onMark(p.closed, false, name(p.uid))}
-                    aria-label={`ביטול הסימון ששולם, ${name(p.uid)}`} title="ביטול הסימון">
-                    <RotateCcw size={12} aria-hidden="true" />
-                    ביטול
-                  </button>
+                {Math.abs(p.back) >= SETTLED && (
+                  <>
+                    <Check size={12} strokeWidth={3} aria-hidden="true" />
+                    <span className="settle-back-text">{p.back > 0 ? `כבר קיבלת ${shekels(p.back)}` : `כבר העברת ${shekels(p.back)}`}</span>
+                  </>
                 )}
+                {undo}
               </span>
             )}
           </span>
@@ -353,13 +363,7 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
           </span>
           <ChevronLeft size={16} className="settle-open-chev" aria-hidden="true" />
           </button>
-          {onMark && canMark?.(p.closed) && (
-            <button type="button" className="settle-undo" onClick={() => onMark(p.closed, false, name(p.uid))}
-              aria-label={`ביטול הסימון ששולם, ${name(p.uid)}`} title="ביטול הסימון">
-              <RotateCcw size={14} aria-hidden="true" />
-              ביטול
-            </button>
-          )}
+          {undoButton(p, 'settle-undo')}
         </span>
       ))}
       {even && !open.length && !allPaid && (
@@ -371,7 +375,7 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
       )}
       {shown && (
         <PairSheet pair={shown} name={name(shown.uid)} profile={getPayerProfile(shown.uid)} currentUid={currentUid}
-          onMark={onMark} canMark={canMark} onSettle={onSettle} onClose={() => setDetail(null)} />
+          onMark={onMark} canMark={canMark} onSettle={onSettle} onUndo={onUndo} canUndo={canUndo} onClose={() => setDetail(null)} />
       )}
     </div>
   );
@@ -382,7 +386,16 @@ export function MySettle({ balance, withMe, splits, getPayerProfile, onMark, can
 // or theirs) and each payment, what is still open first and its sum, then
 // what was paid back. pair: a withMe entry (its lines, above 0 when it is
 // theirs to pay).
-function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle, onClose }) {
+// A transfer between me and someone, in words (8.105.0).
+function settleTitle(d, currentUid, name) {
+  const to = /^[\u0590-\u05FF]/.test(name || '') ? `ל${name}` : `ל־${name}`;
+  const from = /^[\u0590-\u05FF]/.test(name || '') ? `מ${name}` : `מ־${name}`;
+  if (d.from === currentUid) return `העברתי ${to}`;
+  if (d.to === currentUid) return `קיבלתי ${from}`;
+  return `${name} העביר/ה`;
+}
+
+function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle, onUndo, canUndo, onClose }) {
   const at = (l) => String(l.doc?.createdAt ?? '');
   const byDate = (a, b) => at(b).localeCompare(at(a));
   const open = pair.lines.filter(l => l.open).sort(byDate);
@@ -413,6 +426,7 @@ function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle,
       sub = [d.note, money(d.amount, d.currency)].filter(Boolean).join(' · ');
     }
     const day = expenseDay(d.createdAt);
+    const plan = undoOf(l);
     return (
       <div key={l.expenseId ? `e${l.expenseId}` : `p${l.paymentId}`} className={`pair-line${l.open ? '' : ' done'}`}>
         <CategoryDisc color={color} size={36} muted={!l.open}><Icon size={16} /></CategoryDisc>
@@ -420,8 +434,19 @@ function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle,
           <span className="pair-line-title">{title}</span>
           <span className="pair-line-sub">{[day, sub].filter(Boolean).join(' · ')}</span>
         </span>
-        <span className={`pair-line-value${!l.open ? '' : l.ils >= 0 ? ' up' : ' down'}`}>
-          {`${l.ils >= 0 ? '+' : '−'}${shekels(l.ils)}`}
+        <span className="pair-line-end">
+          <span className={`pair-line-value${!l.open ? '' : l.ils >= 0 ? ' up' : ' down'}`}>
+            {`${l.ils >= 0 ? '+' : '−'}${shekels(l.ils)}`}
+          </span>
+          {/* Each paid line undone alone (8.105.0); a transfer that closed
+              it all opens what it closed. */}
+          {plan && onUndo && canUndo?.(plan) && (
+            <button type="button" className="pair-line-undo" onClick={() => onUndo(plan, title)}
+              aria-label={`ביטול: ${title}`} title="ביטול">
+              <RotateCcw size={12} aria-hidden="true" />
+              ביטול
+            </button>
+          )}
         </span>
       </div>
     );
@@ -452,16 +477,7 @@ function PairSheet({ pair, name, profile, currentUid, onMark, canMark, onSettle,
           )}
           {done.length > 0 && (
             <section className="pair-group">
-              <span className="pair-group-head">
-                <span className="pair-group-title">{`כבר שולם (${done.length})`}</span>
-                {onMark && canMark?.(pair.closed) && (
-                  <button type="button" className="settle-back-undo" onClick={() => onMark(pair.closed, false, name)}
-                    aria-label={`ביטול הסימון ששולם, ${name}`} title="ביטול הסימון">
-                    <RotateCcw size={12} aria-hidden="true" />
-                    ביטול
-                  </button>
-                )}
-              </span>
+              <span className="pair-group-title">{`כבר שולם (${done.length})`}</span>
               {done.map(line)}
             </section>
           )}
@@ -542,7 +558,7 @@ function useBy() {
 // seesAll: the trip's owner; anyone else sees only their own settling up
 // (8.80.0, the owner's ask), so "כולם" has no "מי מעביר למי" for them.
 export default function ExpenseSummarySheet({
-  summary: s, paid, currentUid, getPayerProfile, onClose, onMark, canMark, onSettle, seesAll,
+  summary: s, paid, currentUid, getPayerProfile, onClose, onMark, canMark, onSettle, onUndo, canUndo, seesAll,
 }) {
   const canScope = s.ils != null && s.people >= 2 && !!paid;
   const [scope, setScope] = useState('me');
@@ -593,7 +609,7 @@ export default function ExpenseSummarySheet({
           <Headline label="שילמתי" value={shekels(paid.ils || 0)}
             sub={paid.count ? plural(paid.count, 'הוצאה אחת', 'הוצאות') : 'עוד לא שילמת על הוצאה בטיול הזה'} />
           <MySettle balance={s.mine || 0} withMe={s.withMe} splits={s.splits + s.payments} currentUid={currentUid}
-            getPayerProfile={getPayerProfile} onMark={onMark} canMark={canMark} onSettle={onSettle} />
+            getPayerProfile={getPayerProfile} onMark={onMark} canMark={canMark} onSettle={onSettle} onUndo={onUndo} canUndo={canUndo} />
           {paid.count > 0 && <Breakdown title="לפי קטגוריה" rows={categoryRows(paid.byCategory)} />}
         </>) : s.ils != null ? (<>
           <Headline label='סה"כ הטיול' value={shekels(s.ils)}

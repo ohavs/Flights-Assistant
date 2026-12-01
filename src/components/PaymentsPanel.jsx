@@ -70,7 +70,7 @@ function owes(summary, x, y, skip, rates) {
 }
 
 export function PaymentsView({
-  summary: s, payments, rates, currentUid, personProfile, mayChange, onOpen, onDelete, onMark, canMark, onSettle,
+  summary: s, payments, rates, currentUid, personProfile, mayChange, onOpen, onDelete, onMark, canMark, onSettle, onUndo, canUndo,
 }) {
   const nameOf = (id) => (id === currentUid ? 'אני' : personProfile(id)?.displayName || personProfile(id)?.email || 'משתתף');
   const list = useMemo(
@@ -81,7 +81,7 @@ export function PaymentsView({
     <div className="pay-view">
       {rates && (
         <MySettle balance={s.mine || 0} withMe={s.withMe} splits={s.splits + s.payments} currentUid={currentUid}
-          getPayerProfile={personProfile} onMark={onMark} canMark={canMark} onSettle={onSettle}
+          getPayerProfile={personProfile} onMark={onMark} canMark={canMark} onSettle={onSettle} onUndo={onUndo} canUndo={canUndo}
           emptyText="עוד אין מה להתחשבן. שילמת על מישהו, או שמישהו העביר לך? רושמים כאן." />
       )}
       {list.length === 0 ? (
@@ -354,10 +354,9 @@ export function PaymentSheet({
 // it or part, and a note under the details. settle: { debtor, creditor,
 // balance (shekels debtor owes), items (what is open between them) }. All
 // of it closes those items, as the button did before, and keeps a closed
-// transfer when there is something to remember (a note, another currency);
+// transfer with what it closed (`closes`, 8.105.0);
 // part of it, or more, is an open transfer from whoever owes (PAY_GAVE),
 // so the row says "הועברו X מתוך Y". onRecord(fields, extra): a new payment.
-// The closed transfer is `closing`: undoing the close deletes it (8.104.0).
 export function SettleSheet({
   settle, currentUid, personProfile, rates, quickCurrencies, onKeepCurrency, onMark, onRecord, onClose,
 }) {
@@ -392,7 +391,9 @@ export function SettleSheet({
     const text = note.trim() || null;
     const fields = { kind: PAY_GAVE, from: debtor, to: creditor, amount: Math.round(value * 100) / 100, currency, note: text };
     if (all) {
-      if (text || currency !== 'ILS') onRecord(fields, { settled: true, closing: true });
+      // Always written (8.105.0): what was paid and when, and what it
+      // closed, so undoing it opens only those.
+      onRecord(fields, { settled: true, closing: true, closes: items.map(i => (i.paymentId ? { paymentId: i.paymentId } : { expenseId: i.expenseId, id: i.id })) });
       onMark(items, true);
     } else {
       onRecord(fields);
