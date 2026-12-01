@@ -240,6 +240,13 @@ test('payments: paid for someone is a debt, a transfer pays it back, neither is 
   assert.equal(Math.round(b.debt), 300);
   assert.equal(Math.round(b.moved), -150);
   assert.deepEqual(b.open, [{ expenseId: 'e1', id: 'b' }, { paymentId: 'p1' }, { paymentId: 'p2' }]);
+  // 8.103.0: what makes it up, above 0 when it is b's to pay.
+  assert.deepEqual(b.lines.map(l => [l.expenseId || l.paymentId, Math.round(l.ils), l.open]),
+    [['e1', 200, true], ['p1', 100, true], ['p2', -150, true]]);
+  assert.equal(b.lines[0].frac, 0.5);
+  assert.equal(b.lines[0].doc.id, 'e1');
+  assert.equal(Math.round(b.lines.reduce((n, l) => n + l.ils, 0)), Math.round(b.balance));
+  assert.deepEqual(s.withMe.find(p => p.uid === 'c').lines.map(l => Math.round(l.ils)), [-30]);
   const c = s.withMe.find(p => p.uid === 'c');
   assert.equal(Math.round(c.balance), -30);
   assert.equal(Math.round(s.mine), 150 - 30);

@@ -54,7 +54,7 @@ export default function ExpensesTab({ tripId }) {
   const [payForm, setPayForm] = useState(null);
   // "קיבלתי"/"העברתי": how much came back (SettleSheet, 8.80.0).
   const [settle, setSettle] = useState(null);
-  // A short message with its undo (8.102.0: a mark paid, undone).
+  // A short message with its undo (8.104.0: a mark paid, undone).
   const [toast, setToast] = useState(null);
   const say = useCallback((t) => setToast({ id: ++toastSeq, ...t }), []);
 
@@ -377,7 +377,7 @@ export default function ExpensesTab({ tripId }) {
         .catch(err => console.error('Mark paid failed:', err));
     }
   }, [tripId]);
-  // Undo (8.102.0): opens again what was marked paid with someone, and
+  // Undo (8.104.0): opens again what was marked paid with someone, and
   // deletes the transfer the close wrote (reopenPlan). The toast's "ביטול"
   // puts it all back, the deleted transfer with its own id and note.
   const markPaid = useCallback((items, paid, who) => {

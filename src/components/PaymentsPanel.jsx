@@ -357,7 +357,7 @@ export function PaymentSheet({
 // transfer when there is something to remember (a note, another currency);
 // part of it, or more, is an open transfer from whoever owes (PAY_GAVE),
 // so the row says "הועברו X מתוך Y". onRecord(fields, extra): a new payment.
-// The closed transfer is `closing`: undoing the close deletes it (8.102.0).
+// The closed transfer is `closing`: undoing the close deletes it (8.104.0).
 export function SettleSheet({
   settle, currentUid, personProfile, rates, quickCurrencies, onKeepCurrency, onMark, onRecord, onClose,
 }) {
