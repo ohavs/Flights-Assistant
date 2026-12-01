@@ -8,7 +8,7 @@ import {
   Wallet, Pencil, ChevronDown, ChevronLeft, MapPin, Users, Link2, ArrowLeftRight, Receipt, HandCoins, RotateCcw,
 } from 'lucide-react';
 import { convert, refreshRatesIfStale, getInitialRates } from '../services/currency';
-import { expenseSummary, paidExpenses, splitGroup, splitParts, allocateSplit, partAmount, paidBack, reopenPlan, GUEST } from '../lib/expenseSummary';
+import { expenseSummary, paidExpenses, splitGroup, splitParts, allocateSplit, partAmount, paidBack, GUEST } from '../lib/expenseSummary';
 import { expenseCategoryStyle, getCurrencyInfo, shekels, money, expenseLabel, expenseDay } from './expenseStyle';
 import ExpenseSummarySheet, { ExpenseHero, MemberAvatar } from './ExpenseSummary';
 import { DEFAULT_CURRENCIES, DEFAULT_EXPENSE_CATEGORIES } from '../lib/expenseDefaults';
@@ -377,37 +377,44 @@ export default function ExpensesTab({ tripId }) {
         .catch(err => console.error('Mark paid failed:', err));
     }
   }, [tripId]);
-  // Undo (8.104.0): opens again what was marked paid with someone, and
-  // deletes the transfer the close wrote (reopenPlan). The toast's "ביטול"
-  // puts it all back, the deleted transfer with its own id and note.
-  const markPaid = useCallback((items, paid, who) => {
-    if (!tripId) return;
-    if (paid) { writeMarks(items, true); return; }
-    const { reopen, drop } = reopenPlan(items, payments);
-    writeMarks(reopen, false);
-    for (const m of drop) {
-      deleteDoc(doc(db, 'trips', tripId, 'payments', m.id)).catch(err => console.error('Unmark failed:', err));
-    }
-    say({
-      icon: <RotateCcw size={18} />,
-      title: who ? `החשבון עם ${who} נפתח שוב` : 'הסימון ששולם בוטל',
-      action: {
-        label: 'ביטול',
-        run: () => {
-          writeMarks(reopen, true);
-          for (const { id, ...data } of drop) {
-            setDoc(doc(db, 'trips', tripId, 'payments', id), data).catch(err => console.error('Mark paid failed:', err));
-          }
-        },
-      },
-    });
-  }, [tripId, payments, writeMarks, say]);
+  const markPaid = writeMarks;
   // Only when every one of those expenses is mine to change ("הוספה"
   // changes only the ones they added).
   const canMark = useCallback((items) => items.length > 0 && items.every(({ expenseId, paymentId }) => {
     const x = paymentId ? payments.find(m => m.id === paymentId) : expenses.find(e => e.id === expenseId);
     return x && mayChange(x);
   }), [expenses, payments, mayChange]);
+  // Undoing one settle (undoOf in expenseSummary.js, 8.105.0): opens again
+  // what it closed and deletes its transfer. What is gone since is skipped.
+  // The toast's "ביטול" puts it back, the transfer with its own id and note.
+  const exists = useCallback(({ expenseId, paymentId }) => (paymentId
+    ? payments.some(m => m.id === paymentId) : expenses.some(e => e.id === expenseId)), [expenses, payments]);
+  const canUndo = useCallback((plan) => {
+    if (!plan) return false;
+    return canMark([...plan.reopen.filter(exists), ...plan.drop.map(m => ({ paymentId: m.id }))]);
+  }, [canMark, exists]);
+  const undoSettle = useCallback((plan, what) => {
+    if (!tripId || !plan) return;
+    const reopen = plan.reopen.filter(exists);
+    writeMarks(reopen, false);
+    for (const m of plan.drop) {
+      deleteDoc(doc(db, 'trips', tripId, 'payments', m.id)).catch(err => console.error('Undo failed:', err));
+    }
+    say({
+      icon: <RotateCcw size={18} />,
+      title: what ? `בוטל: ${what}` : 'בוטל',
+      text: reopen.length ? 'מה שנסגר בו פתוח שוב.' : undefined,
+      action: {
+        label: 'ביטול',
+        run: () => {
+          writeMarks(reopen, true);
+          for (const { id, ...data } of plan.drop) {
+            setDoc(doc(db, 'trips', tripId, 'payments', id), data).catch(err => console.error('Undo failed:', err));
+          }
+        },
+      },
+    });
+  }, [tripId, exists, writeMarks, say]);
 
   // A payment between two people: a new one, or only what an edit changed.
   const addPayment = (fields, extra = {}) => {
@@ -430,15 +437,20 @@ export default function ExpensesTab({ tripId }) {
   };
   const deletePayment = async (m) => {
     if (!tripId) return false;
+    const closes = Array.isArray(m.closes) ? m.closes.filter(exists) : [];
     const ok = await confirm({
       title: 'מחיקת רישום',
-      message: 'האם למחוק את הרישום? הוא יצא גם מ"מי מעביר למי".',
+      message: closes.length
+        ? 'האם למחוק את הרישום? מה שנסגר בו ייפתח שוב ב"מי מעביר למי".'
+        : 'האם למחוק את הרישום? הוא יצא גם מ"מי מעביר למי".',
       confirmText: 'מחק',
       cancelText: 'בטל',
       danger: true,
     });
     if (!ok) return false;
     deleteDoc(doc(db, 'trips', tripId, 'payments', m.id)).catch(err => console.error('Delete payment failed:', err));
+    // A transfer that closed it all was how those were paid (8.105.0).
+    writeMarks(closes, false);
     return true;
   };
 
@@ -578,6 +590,8 @@ export default function ExpensesTab({ tripId }) {
           onMark={markPaid}
           canMark={canMark}
           onSettle={setSettle}
+          onUndo={undoSettle}
+          canUndo={canUndo}
           seesAll={isOwner}
         />
       )}
@@ -595,6 +609,8 @@ export default function ExpensesTab({ tripId }) {
           onMark={markPaid}
           canMark={canMark}
           onSettle={setSettle}
+          onUndo={undoSettle}
+          canUndo={canUndo}
         />
       ) : expenses.length === 0 ? (
         <EmptyState

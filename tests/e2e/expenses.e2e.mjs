@@ -255,7 +255,7 @@ await step('"שולם": Dana paid me; both ways close, and it undoes', async () 
   if (await all.locator('.expense-row.transfer').count() !== 1) throw new Error('Dana still pays');
   await has(all, 'כבר הועברו ₪802');
   await sheet.getByRole('radio', { name: 'שלי' }).click();
-  await done.getByRole('button', { name: 'ביטול הסימון ששולם, דנה' }).click();
+  await done.getByRole('button', { name: /^ביטול האחרון עם דנה/ }).click();
   await until(async () => !(await paidOf('e3')).length && !(await paidOf('e8')).length, 'the undo did not clear it');
   await has(balance, 'מגיע לך ₪648');
   await sheet.getByRole('button', { name: 'סגור' }).click();
@@ -601,9 +601,9 @@ await step('"קיבלתי": part of it is a transfer with its note; all of it wi
   await shot('dark-14-settle-all');
 });
 
-// 8.104.0 (the owner's ask): a "קיבלתי" by mistake is undone also when
-// something new with them is open again, not only from the closed row.
-await step('"קיבלתי" by mistake: undone from an open row, the transfer it wrote goes, the toast puts it back', async () => {
+// 8.104.0, 8.105.0 (the owner's ask): a "קיבלתי" by mistake is undone, and
+// only it: what was paid before stays paid, and stays written down.
+await step('"קיבלתי" by mistake: undone alone, what was paid before stays; the toast puts it back', async () => {
   const view = page.locator('.pay-view');
   const num = (t) => Number(t.replace(/[^\d.]/g, ''));
   const until = async (fn, what) => {
@@ -615,32 +615,48 @@ await step('"קיבלתי" by mistake: undone from an open row, the transfer it 
     kind: 'for', from: me, to: dana, amount: 40, currency: 'ILS', note: 'אחרי הסגירה', settled: false,
     createdAt: '2026-11-05T10:00:00.000Z', createdBy: me,
   });
-  const danaRow = view.locator('.expense-row.settle:not(.done)', { hasText: 'דנה' });
-  await has(danaRow.locator('.expense-row-value'), '₪40');
+  const danaRow = view.locator('.expense-row.settle', { hasText: 'דנה' });
+  const value = async () => num(await danaRow.locator('.expense-row-value').innerText());
+  await until(async () => await value() === 40, 'not ₪40 open with Dana');
   await has(danaRow.locator('.settle-back'), 'כבר קיבלת');
+  const first = view.locator('.list-card', { hasText: 'בהעברה בנקאית' });
+  await first.waitFor();
+  // "קיבלתי" on the ₪40: closed, and written down too, with no note.
+  const form = page.locator('.modal-content', { has: page.locator('#settle-amount') });
+  await danaRow.getByRole('button', { name: /^דנה שילם\/ה לך/ }).click();
+  await form.getByRole('button', { name: 'שמור' }).click();
+  await form.waitFor({ state: 'detached' });
+  await view.locator('.expense-row.settle.done', { hasText: 'דנה' }).waitFor();
+  const second = view.locator('.list-card', { hasText: 'קיבלתי מדנה' }).filter({ hasText: '₪40' });
+  await second.waitFor();
   await shot('dark-14b-settle-back');
-  const closing = view.locator('.list-card', { hasText: 'בהעברה בנקאית' });
-  await closing.waitFor();
-  await danaRow.getByRole('button', { name: 'ביטול הסימון ששולם, דנה' }).click();
-  const toast = page.locator('.toast', { hasText: 'החשבון עם דנה נפתח שוב' });
+  // By mistake: undone, and only it. The first close stays closed.
+  await danaRow.getByRole('button', { name: /^ביטול האחרון עם דנה: קיבלתי מדנה ₪40/ }).click();
+  const toast = page.locator('.toast', { hasText: 'בוטל: קיבלתי מדנה ₪40' });
   await toast.waitFor();
-  // Open again as before the close: what Dana sent before it still counts, the
-  // transfer the close wrote is gone.
-  await closing.waitFor({ state: 'detached' });
-  await until(async () => num(await danaRow.locator('.expense-row-value').innerText()) > 40, 'not open again');
-  if (await danaRow.locator('.settle-back').count()) throw new Error('still marked paid');
-  await has(danaRow.locator('.settle-progress-text'), 'הועברו');
-  await shot('dark-14c-settle-undone');
-  // The toast's "ביטול": closed again, the transfer back with its note.
-  await toast.getByRole('button', { name: 'ביטול' }).click();
-  await closing.waitFor();
-  await has(closing, 'נסגר');
-  await until(async () => (await danaRow.locator('.expense-row-value').innerText()).includes('₪40'), 'not closed again');
+  await second.waitFor({ state: 'detached' });
+  await until(async () => await value() === 40, 'the ₪40 is not open again');
   await has(danaRow.locator('.settle-back'), 'כבר קיבלת');
-  // The same undo over "כבר שולם" in what is between us.
+  if (!await first.count()) throw new Error('the close before it went too');
+  await has(first, 'נסגר');
+  await shot('dark-14c-settle-undone');
+  // Again: the one before it, "בהעברה בנקאית": what it closed opens, the
+  // ₪50 in cash before it counts as sent again.
+  await danaRow.getByRole('button', { name: /^ביטול האחרון עם דנה: קיבלתי מדנה/ }).click();
+  const toast2 = page.locator('.toast', { hasText: 'בוטל: קיבלתי מדנה' });
+  await first.waitFor({ state: 'detached' });
+  await until(async () => await value() > 40, 'not open again');
+  await has(danaRow.locator('.settle-progress-text'), 'הועברו');
+  // The toast's "ביטול": closed again, the transfer back with its note.
+  await toast2.getByRole('button', { name: 'ביטול' }).click();
+  await first.waitFor();
+  await has(first, 'נסגר');
+  await until(async () => await value() === 40, 'not closed again');
+  // In what is between us, each paid line has its own undo.
   await danaRow.getByRole('button', { name: 'הפירוט עם דנה' }).click();
   const pair = page.locator('.pair-sheet');
-  await pair.locator('.pair-group-head', { hasText: 'כבר שולם' }).getByRole('button', { name: 'ביטול הסימון ששולם, דנה' }).waitFor();
+  await pair.locator('.pair-line.done .pair-line-undo').first().waitFor();
+  await shot('dark-14d-pair-undo');
   await page.locator('.modal-overlay', { has: pair }).getByRole('button', { name: 'סגור' }).click();
   await pair.waitFor({ state: 'detached' });
   await fetch(`${DB}/trips/exp/payments/pay-after`, { method: 'DELETE', headers: admin });
