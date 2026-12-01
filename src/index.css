@@ -4741,3 +4741,12 @@ button.dp-leg:active { background: var(--ink-4); }
   font-family: var(--font-hebrew); font-size: 13px; font-weight: 800; color: var(--text-muted);
 }
 .dp-block-add button:active { background: var(--ink-4); }
+/* What was marked paid with someone still open, and its undo (8.102.0). */
+.settle-back { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--c-green); font-variant-numeric: tabular-nums; }
+.settle-back-text { white-space: nowrap; }
+.settle-back-undo {
+  display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 6px; min-height: 26px; padding: 0 9px;
+  border: none; border-radius: 999px; background: var(--surface-2); color: var(--text);
+  font-family: var(--font-hebrew); font-size: 12px; font-weight: 800; cursor: pointer;
+}
+.settle-back-undo:active { transform: scale(0.96); }

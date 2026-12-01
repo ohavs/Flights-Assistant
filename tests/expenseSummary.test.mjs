@@ -3,7 +3,7 @@
 //   node --test tests/expenseSummary.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expenseSummary, splitGroup, shareOf, paidExpenses, allocateSplit, splitParts, paidBack } from '../src/lib/expenseSummary.js';
+import { expenseSummary, splitGroup, shareOf, paidExpenses, allocateSplit, splitParts, paidBack, reopenPlan } from '../src/lib/expenseSummary.js';
 
 const rates = { EUR: 1, ILS: 4, USD: 1 };   // €1 = ₪4 = $1
 const ex = (amount, currency, extra = {}) => ({ amount, currency, category: 'כללי', createdAt: '2026-11-13T10:00:00.000Z', ...extra });
@@ -271,4 +271,25 @@ test('payments alone: no expenses, still who owes whom; bad ones are left out', 
   assert.equal(s.payments, 1);
   assert.equal(Math.round(s.mine), -50);
   assert.deepEqual(s.transfers.map(t => [t.from, t.to, Math.round(t.amount)]), [['b', 'a', 50]]);
+});
+
+test('undoing "קיבלתי": all of it opens again; the transfer the close wrote goes', () => {
+  const payments = [
+    pay('p1', 'b', 'a', 50, 'ILS', 'gave', { settled: true }),
+    pay('p2', 'b', 'a', 350, 'ILS', 'gave', { settled: true, closing: true }),
+    pay('p3', 'a', 'b', 100, 'ILS', 'for', { settled: true }),
+  ];
+  const s = expenseSummary([ex(400, 'ILS', { id: 'e1', paidBy: 'a', splitWith: ['b'], splitPaid: ['b'] })], {
+    rates, members: ['a', 'b'], currentUid: 'a', payments,
+  });
+  const b = s.withMe.find(p => p.uid === 'b');
+  const { reopen, drop } = reopenPlan(b.closed, payments);
+  assert.deepEqual(drop.map(m => m.id), ['p2']);
+  assert.deepEqual(reopen, [{ expenseId: 'e1', id: 'b' }, { paymentId: 'p1' }, { paymentId: 'p3' }]);
+  // Opened again: 200 + 100 owed, 50 of it sent before the close.
+  const after = expenseSummary([ex(400, 'ILS', { id: 'e1', paidBy: 'a', splitWith: ['b'] })], {
+    rates, members: ['a', 'b'], currentUid: 'a',
+    payments: [{ ...payments[0], settled: false }, { ...payments[2], settled: false }],
+  });
+  assert.equal(Math.round(after.withMe.find(p => p.uid === 'b').balance), 250);
 });

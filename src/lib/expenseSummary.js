@@ -252,3 +252,21 @@ export function expenseSummary(expenses, { rates = null, members = [], currentUi
     paidBack: back,
   };
 }
+
+// Undoing "קיבלתי"/"העברתי" (8.102.0, the owner's ask): what was marked
+// paid with someone opens again, as it was before. A transfer the close
+// itself wrote down (closing: "all of it" with a note or another currency)
+// is how it was paid, so it goes; any other opens again, a transfer sent
+// before the close among them. items: the pair's closed; payments: the
+// trip's. reopen: the items to open again; drop: the payments to delete.
+export function reopenPlan(items, payments) {
+  const byId = new Map((payments || []).map(m => [m.id, m]));
+  const reopen = [];
+  const drop = [];
+  for (const item of items || []) {
+    const m = item.paymentId ? byId.get(item.paymentId) : null;
+    if (m && m.kind === PAY_GAVE && m.closing) drop.push(m);
+    else reopen.push(item);
+  }
+  return { reopen, drop };
+}

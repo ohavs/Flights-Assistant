@@ -5,10 +5,10 @@ import { collection, doc, setDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove 
 import { changedFields } from '../lib/changes';
 import {
   Plus, Trash2, Search, X, Check,
-  Wallet, Pencil, ChevronDown, ChevronLeft, MapPin, Users, Link2, ArrowLeftRight, Receipt, HandCoins,
+  Wallet, Pencil, ChevronDown, ChevronLeft, MapPin, Users, Link2, ArrowLeftRight, Receipt, HandCoins, RotateCcw,
 } from 'lucide-react';
 import { convert, refreshRatesIfStale, getInitialRates } from '../services/currency';
-import { expenseSummary, paidExpenses, splitGroup, splitParts, allocateSplit, partAmount, paidBack, GUEST } from '../lib/expenseSummary';
+import { expenseSummary, paidExpenses, splitGroup, splitParts, allocateSplit, partAmount, paidBack, reopenPlan, GUEST } from '../lib/expenseSummary';
 import { expenseCategoryStyle, getCurrencyInfo, shekels, money, expenseLabel, expenseDay } from './expenseStyle';
 import ExpenseSummarySheet, { ExpenseHero, MemberAvatar } from './ExpenseSummary';
 import { DEFAULT_CURRENCIES, DEFAULT_EXPENSE_CATEGORIES } from '../lib/expenseDefaults';
@@ -20,6 +20,7 @@ import PlacePicker from './PlacePicker';
 import { useTrip } from '../TripContext';
 import Skeleton from './Skeleton';
 import Fab from './Fab';
+import Toast from '../ui/Toast';
 import EmptyState from './EmptyState';
 import ListCard from '../ui/ListCard';
 import SheetDelete from '../ui/SheetDelete';
@@ -30,6 +31,8 @@ import { paymentQueries, mergeById } from '../lib/paymentsQuery';
 import { Pill, CategoryDisc } from '../ui/kit';
 
 
+
+let toastSeq = 0;
 
 export default function ExpensesTab({ tripId }) {
   const [expenses, setExpenses] = useState([]);
@@ -51,6 +54,9 @@ export default function ExpensesTab({ tripId }) {
   const [payForm, setPayForm] = useState(null);
   // "קיבלתי"/"העברתי": how much came back (SettleSheet, 8.80.0).
   const [settle, setSettle] = useState(null);
+  // A short message with its undo (8.102.0: a mark paid, undone).
+  const [toast, setToast] = useState(null);
+  const say = useCallback((t) => setToast({ id: ++toastSeq, ...t }), []);
 
   // Form state
   const [editingId, setEditingId] = useState(null);
@@ -358,7 +364,7 @@ export default function ExpensesTab({ tripId }) {
   // "שולם" from the summary: the parts between me and someone, paid back
   // (or not, to undo). One write per expense, each a set change, so a
   // partner's marks stay; offline they wait for the network.
-  const markPaid = useCallback((items, paid) => {
+  const writeMarks = useCallback((items, paid) => {
     if (!tripId) return;
     for (const { expenseId, id, paymentId } of items) {
       // A payment between the two is closed with them (8.79.0).
@@ -371,6 +377,31 @@ export default function ExpensesTab({ tripId }) {
         .catch(err => console.error('Mark paid failed:', err));
     }
   }, [tripId]);
+  // Undo (8.102.0): opens again what was marked paid with someone, and
+  // deletes the transfer the close wrote (reopenPlan). The toast's "ביטול"
+  // puts it all back, the deleted transfer with its own id and note.
+  const markPaid = useCallback((items, paid, who) => {
+    if (!tripId) return;
+    if (paid) { writeMarks(items, true); return; }
+    const { reopen, drop } = reopenPlan(items, payments);
+    writeMarks(reopen, false);
+    for (const m of drop) {
+      deleteDoc(doc(db, 'trips', tripId, 'payments', m.id)).catch(err => console.error('Unmark failed:', err));
+    }
+    say({
+      icon: <RotateCcw size={18} />,
+      title: who ? `החשבון עם ${who} נפתח שוב` : 'הסימון ששולם בוטל',
+      action: {
+        label: 'ביטול',
+        run: () => {
+          writeMarks(reopen, true);
+          for (const { id, ...data } of drop) {
+            setDoc(doc(db, 'trips', tripId, 'payments', id), data).catch(err => console.error('Mark paid failed:', err));
+          }
+        },
+      },
+    });
+  }, [tripId, payments, writeMarks, say]);
   // Only when every one of those expenses is mine to change ("הוספה"
   // changes only the ones they added).
   const canMark = useCallback((items) => items.length > 0 && items.every(({ expenseId, paymentId }) => {
@@ -1030,6 +1061,7 @@ export default function ExpensesTab({ tripId }) {
         ? <Fab label="רישום חדש" onClick={() => setPayForm({ payment: null })} />
         : <Fab label="הוצאה חדשה" onClick={() => openForm()} />)}
 
+      {toast && <Toast {...toast} onDone={() => setToast(null)} />}
     </div>
   );
 }
