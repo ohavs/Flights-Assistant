@@ -14,6 +14,7 @@ import {
   arrayRemove
 } from 'firebase/firestore';
 import { changedFields } from '../lib/changes';
+import { assigneesOf, doneBy, isDone, partOf, tickUpdate, completionAfterEdit } from '../lib/checklistDone';
 import { Check, Plus, Trash2, Pencil, X, GripVertical, ClipboardList, Bell, ChevronLeft, ArrowUp } from 'lucide-react';
 import { CustomDropdown, formatHebrewDateTime } from './CustomDatePicker';
 import Skeleton from './Skeleton';
@@ -697,7 +698,7 @@ function SortableCategoryBlock({
   handleToggle, handleStartEdit, handleDeleteItem,
   quickAddCat, setQuickAddCat, quickAddText, setQuickAddText,
   quickAddInputRef, handleQuickAdd,
-  allMembers,
+  allMembers, viewUid, actorUid, currentUid,
 }) {
   const listRef = useRef(null);
   useFlip(listRef);
@@ -754,8 +755,17 @@ function SortableCategoryBlock({
       {isOpen && (
         <div ref={listRef} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {categoryItems.map((item, idx) => {
-            const assigned = Array.isArray(item.assignedTo) ? item.assignedTo
-              : item.assignedTo ? [item.assignedTo] : [];
+            const assigned = assigneesOf(item);
+            const done = isDone(item, viewUid);
+            // Several people: who already packed their part (8.106.0).
+            const packed = assigned.length > 1 && !item.completed ? doneBy(item) : [];
+            const ownPart = assigned.length > 1 && assigned.includes(actorUid);
+            const nameOf = (uid) => allMembers.find(x => x.uid === uid)?.displayName;
+            const label = !ownPart
+              ? (done ? 'בטל סימון' : assigned.length > 1 ? 'סמן כבוצע לכולם' : 'סמן כבוצע')
+              : actorUid === currentUid
+                ? (packed.includes(actorUid) ? 'בטל את הסימון שלי' : 'סמן שסיימתי את החלק שלי')
+                : (packed.includes(actorUid) ? `בטל את הסימון של ${nameOf(actorUid) || ''}` : `סמן כבוצע אצל ${nameOf(actorUid) || ''}`);
             return (
               <div key={item.id} data-flip={item.id}>
               <ListCard
@@ -764,18 +774,20 @@ function SortableCategoryBlock({
                 style={{ '--i': Math.min(idx, 8), padding: '12px 14px' }}
                 lead={(
                   <CheckCircle
-                    checked={!!item.completed}
+                    checked={done}
+                    part={done ? 0 : partOf(item)}
+                    mine={packed.includes(actorUid)}
                     onToggle={canAdd ? () => handleToggle(item) : undefined}
-                    label={item.completed ? 'בטל סימון' : 'סמן כבוצע'}
+                    label={label}
                   />
                 )}
                 title={item.text}
-                muted={!!item.completed}
+                muted={done}
                 // The circle ticks; the rest of the row opens the item's
                 // sheet: its text, category, who it is for, and delete.
                 onOpen={mayChange(item) ? () => handleStartEdit(item) : undefined}
                 trailing={assigned.length > 0 && (
-                  <span aria-label={`שייך ל: ${assigned.map(uid => allMembers.find(x => x.uid === uid)?.displayName).filter(Boolean).join(', ')}`}
+                  <span aria-label={`שייך ל: ${assigned.map(nameOf).filter(Boolean).join(', ')}${packed.length ? ` · סיימו: ${packed.map(nameOf).filter(Boolean).join(', ')}` : ''}`}
                     style={{ padding: 2, display: 'flex', alignItems: 'center', flexShrink: 0 }}>
 
                           <div style={{ display: 'flex', flexDirection: 'row-reverse', alignItems: 'center' }}>
@@ -783,13 +795,16 @@ function SortableCategoryBlock({
                               const m = allMembers.find(x => x.uid === uid);
                               return (
                                 <div key={uid}
-                                  className={m?.former ? 'person-former' : undefined}
-                                  title={m?.former ? `${m.displayName} — כבר לא בטיול` : m?.displayName}
-                                  style={{ width: 22, height: 22, borderRadius: '50%', border: '2px solid var(--surface)', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0, marginLeft: idx > 0 ? -6 : 0, position: 'relative', zIndex: assigned.length - idx }}>
-                                  {m?.photoURL
-                                    ? <img src={m.photoURL} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} referrerPolicy="no-referrer" />
-                                    : <span style={{ fontSize: 10, fontWeight: 800, color: '#fff' }}>{(m?.displayName || '?')[0]}</span>
-                                  }
+                                  title={`${m?.displayName || ''}${m?.former ? ' — כבר לא בטיול' : ''}${packed.includes(uid) ? ' — סיים' : ''}`}
+                                  style={{ position: 'relative', flexShrink: 0, marginLeft: idx > 0 ? -6 : 0, zIndex: assigned.length - idx }}>
+                                  <div className={m?.former ? 'person-former' : undefined}
+                                    style={{ width: 22, height: 22, borderRadius: '50%', border: '2px solid var(--surface)', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                                    {m?.photoURL
+                                      ? <img src={m.photoURL} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} referrerPolicy="no-referrer" />
+                                      : <span style={{ fontSize: 10, fontWeight: 800, color: '#fff' }}>{(m?.displayName || '?')[0]}</span>
+                                    }
+                                  </div>
+                                  {packed.includes(uid) && <span className="done-badge"><Check size={8} strokeWidth={4} /></span>}
                                 </div>
                               );
                             })}
@@ -870,12 +885,21 @@ export default function ChecklistTab({ tripId }) {
 
   /* A ticked item goes to the bottom of its category, but not at once: the
      tick shows first, then the row glides down (useFlip). An unticked one
-     comes back up the same way. Ids still settling keep their place. */
-  const [settling, setSettling] = useState(() => new Set());
-  const settle = (id) => {
-    setSettling(prev => new Set(prev).add(id));
-    setTimeout(() => setSettling(prev => { const next = new Set(prev); next.delete(id); return next; }), 650);
+     comes back up the same way. An item still settling keeps the place it
+     had when tapped, whenever the write's snapshot arrives (before 8.106.0
+     the place flipped with the snapshot: down, up, then down again). A new
+     tap on it starts its wait over. */
+  const [settling, setSettling] = useState(() => new Map());
+  const settleTimers = useRef(new Map());
+  const settle = (id, sunkBefore) => {
+    clearTimeout(settleTimers.current.get(id));
+    setSettling(prev => (prev.has(id) ? prev : new Map(prev).set(id, sunkBefore)));
+    settleTimers.current.set(id, setTimeout(() => {
+      settleTimers.current.delete(id);
+      setSettling(prev => { const next = new Map(prev); next.delete(id); return next; });
+    }, 650));
   };
+  useEffect(() => () => settleTimers.current.forEach(clearTimeout), []);
 
   // Category open/close — default ALL closed (empty obj = all closed)
   const [openCategories, setOpenCategories] = useState({});
@@ -910,8 +934,7 @@ export default function ChecklistTab({ tripId }) {
   const assignedUids = useMemo(() => {
     const set = new Set();
     items.forEach(it => {
-      const a = Array.isArray(it.assignedTo) ? it.assignedTo : (it.assignedTo ? [it.assignedTo] : []);
-      a.forEach(uid => set.add(uid));
+      assigneesOf(it).forEach(uid => set.add(uid));
     });
     return set;
   }, [items]);
@@ -1071,12 +1094,14 @@ export default function ChecklistTab({ tripId }) {
   };
 
   // ── Item actions ─────────────────────────────────────────────────────────
+  // In one person's list (the filter) a tap ticks their part; otherwise
+  // the part of whoever taps (src/lib/checklistDone.js).
+  const actorUid = filterAssignee || currentUid;
   const handleToggle = (item) => {
     if (!tripId) return;
-    settle(item.id);
-    updateDoc(doc(db, 'trips', tripId, 'checklist', item.id), {
-      completed: !item.completed,
-    });
+    settle(item.id, isDone(item, filterAssignee) ? 1 : 0);
+    updateDoc(doc(db, 'trips', tripId, 'checklist', item.id), tickUpdate(item, actorUid))
+      .catch(err => console.error('Checklist tick error:', err));
   };
 
   const handleDeleteItem = async (id, text) => {
@@ -1134,6 +1159,9 @@ export default function ChecklistTab({ tripId }) {
         { text: (t0 || '').trim(), category: c0, assignedTo: a0?.length ? a0 : null },
         { text, category: cat, assignedTo: assigned },
       );
+      // New people: whoever already packed keeps their part.
+      const item = items.find(i => i.id === editingItemId);
+      if ('assignedTo' in updates && item) Object.assign(updates, completionAfterEdit(item, assigned || []));
       if (Object.keys(updates).length) {
         updateDoc(doc(db, 'trips', tripId, 'checklist', editingItemId), updates).catch(err => console.error('Checklist save error:', err));
       }
@@ -1153,8 +1181,7 @@ export default function ChecklistTab({ tripId }) {
     setEditingItemId(item.id);
     setNewItemText(item.text);
     setNewItemCategory(item.category);
-    const a = item.assignedTo;
-    const assigned = Array.isArray(a) ? a : a ? [a] : [];
+    const assigned = assigneesOf(item);
     setNewItemAssignedTo(assigned);
     setItemBaseline(itemKey(item.text, item.category, assigned));
     setShowAddForm(true);
@@ -1282,7 +1309,7 @@ export default function ChecklistTab({ tripId }) {
 
       {totalCount > 0 && (filterCategory || filterAssignee) && !items.some(it =>
         (!filterCategory || it.category === filterCategory)
-        && (!filterAssignee || (Array.isArray(it.assignedTo) ? it.assignedTo : [it.assignedTo]).includes(filterAssignee))
+        && (!filterAssignee || assigneesOf(it).includes(filterAssignee))
       ) && (
         <EmptyState icon={ClipboardList} title="אין פריטים בסינון הזה" hint="בחרו קטגוריה או חבר אחרים בסינון." />
       )}
@@ -1302,21 +1329,19 @@ export default function ChecklistTab({ tripId }) {
         <SortableContext items={categories} strategy={verticalListSortingStrategy}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             {categories.filter(c => !filterCategory || c === filterCategory).map((category) => {
-              // What is still to pack first, what is packed below it.
-              // (An item still settling counts as it was before the tap.)
-              const sunk = (item) => (!!item.completed !== settling.has(item.id) ? 1 : 0);
+              // What is still to pack first, what is packed below it; in
+              // one person's list, by their own part. (An item still
+              // settling keeps the place it had when tapped.)
+              const sunk = (item) => (settling.has(item.id) ? settling.get(item.id) : isDone(item, filterAssignee) ? 1 : 0);
               const categoryItems = items.filter(item => {
                 if (item.category !== category) return false;
-                if (filterAssignee !== null) {
-                  const a = Array.isArray(item.assignedTo) ? item.assignedTo : (item.assignedTo ? [item.assignedTo] : []);
-                  if (!a.includes(filterAssignee)) return false;
-                }
+                if (filterAssignee !== null && !assigneesOf(item).includes(filterAssignee)) return false;
                 return true;
               }).sort((a, b) => sunk(a) - sunk(b));
               if (categoryItems.length === 0 && (filterAssignee !== null || !extraCategories.includes(category))) return null;
               // A category picked in the filter shows its items right away.
               const isOpen = filterCategory === category || !!openCategories[category];
-              const doneCount = categoryItems.filter(i => i.completed).length;
+              const doneCount = categoryItems.filter(i => isDone(i, filterAssignee)).length;
               return (
                 <SortableCategoryBlock
                   key={category}
@@ -1344,6 +1369,9 @@ export default function ChecklistTab({ tripId }) {
                   quickAddInputRef={quickAddInputRef}
                   handleQuickAdd={handleQuickAdd}
                   allMembers={allMembers}
+                  viewUid={filterAssignee}
+                  actorUid={actorUid}
+                  currentUid={currentUid}
                 />
               );
             })}

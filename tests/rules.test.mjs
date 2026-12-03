@@ -239,7 +239,11 @@ test('a contributor ticks anyone\'s item, and nothing else on it', async () => {
   await updateDoc(item(adder, tripId, 'planning', 'p'), { visited: true });
   await updateDoc(item(adder, tripId, 'planning', 'p'), { 'distances.hotel': { walk: 1 }, coords: { lat: 1, lng: 2 } });
   await updateDoc(item(adder, tripId, 'checklist', 'c'), { completed: true });
+  // Their own part of an item for several people (8.106.0).
+  await updateDoc(item(adder, tripId, 'checklist', 'c'), { completed: false, completedBy: [adder.uid] });
+  await assert.rejects(updateDoc(item(adder, tripId, 'checklist', 'c'), { completedBy: [], assignedTo: [adder.uid] }), denied);
   await updateDoc(item(adder, tripId, 'reminders', 'r'), { completed: true });
+  await assert.rejects(updateDoc(item(adder, tripId, 'reminders', 'r'), { completedBy: [adder.uid] }), denied);
   await assert.rejects(updateDoc(item(adder, tripId, 'planning', 'p'), { visited: false, title: 'x' }), denied);
   await assert.rejects(updateDoc(item(adder, tripId, 'checklist', 'c'), { text: 'x' }), denied);
   // A reminder for them, written by someone else, is still not theirs to edit.

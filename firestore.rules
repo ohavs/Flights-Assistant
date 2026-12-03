@@ -135,10 +135,12 @@ service cloud.firestore {
         }
         function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
         // A tick on anyone's item. A place also keeps its measured travel
-        // times and position, which any phone fills in.
+        // times and position, which any phone fills in; a checklist item
+        // who of its people packed their part (completedBy, 8.106.0).
         function ticks() {
           return (subcollection == 'planning' && changed().hasOnly(['visited', 'distances', 'coords']))
-            || ((subcollection == 'checklist' || subcollection == 'reminders') && changed().hasOnly(['completed']));
+            || (subcollection == 'checklist' && changed().hasOnly(['completed', 'completedBy']))
+            || (subcollection == 'reminders' && changed().hasOnly(['completed']));
         }
         // A measured time between two stops of the schedule that aren't two
         // places (trips/{id}/legs, 8.88.0): derived data any phone that can

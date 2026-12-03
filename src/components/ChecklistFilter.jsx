@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ListFilter, Check } from 'lucide-react';
 import useBackHandler from '../hooks/useBackHandler';
+import { assigneesOf, isDone } from '../lib/checklistDone';
 
 /* ── The checklist's one toolbar row ───────────────────────────────────────
    A filter pill on the start side, and how much is packed on the end side:
@@ -12,7 +13,6 @@ import useBackHandler from '../hooks/useBackHandler';
    while picking, so both can be chosen in one go; "הצג N פריטים", a tap
    outside or the back gesture closes it.                                 */
 
-const assigneesOf = (it) => Array.isArray(it.assignedTo) ? it.assignedTo : (it.assignedTo ? [it.assignedTo] : []);
 
 function Ring({ percent }) {
   const C = 2 * Math.PI * 15;
@@ -49,7 +49,8 @@ export default function ChecklistToolbar({
   const inCategory = (it) => !category || it.category === category;
   const forMember = (it) => !member || assigneesOf(it).includes(member);
   const shown = items.filter(it => inCategory(it) && forMember(it));
-  const done = shown.filter(it => it.completed).length;
+  // In one person's list, what they packed themselves.
+  const done = shown.filter(it => isDone(it, member)).length;
   const percent = shown.length ? Math.round((done / shown.length) * 100) : 0;
 
   const memberName = members.find(m => m.uid === member)?.displayName;
