@@ -3153,6 +3153,23 @@ button.check-circle::before { content: ''; position: absolute; inset: -9px; bord
 }
 /* Ticking a place off pops the check (transform only). */
 .plan-visit-toggle.on svg, .check-circle.on svg { animation: nav-pop 0.45s var(--ease-spring); }
+/* An item some of its people packed (8.106.0): the ring fills by that
+   much, and a check marks the part of whoever looks at it. */
+.check-circle.part { position: relative; color: var(--accent); }
+.check-circle .check-part {
+  position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px);
+  stroke: var(--accent); pointer-events: none;
+  transition: stroke-dasharray 0.3s var(--ease-out);
+}
+.check-circle.mine > svg:not(.check-part) { animation: nav-pop 0.45s var(--ease-spring); }
+/* On an avatar: this one did their part. */
+.done-badge {
+  position: absolute; right: -3px; bottom: -3px;
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--accent); color: #fff;
+  border: 1.5px solid var(--surface);
+  display: flex; align-items: center; justify-content: center;
+}
 
 /* ── Empty state ──
    Reached at the moment someone most needs telling what a screen is for

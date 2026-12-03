@@ -52,25 +52,42 @@ export function CategoryDisc({ color, size = 42, radius, children, muted }) {
 /* "Done" — one circle for every list: a place visited, a checklist item,
    a reminder. Empty ring; ticked, a check on a quiet disc that recedes
    with its card (no strike-through anywhere). Without `onToggle` it only
-   shows the state. */
-export function CheckCircle({ checked, onToggle, label }) {
+   shows the state.
+   An item some of its people packed, not all (8.106.0): `part` (0–1)
+   draws that much of the ring, and `mine` a check for the part of whoever
+   taps it; aria-pressed is then "mixed". */
+function PartRing({ part }) {
+  const C = 2 * Math.PI * 14;
+  return (
+    <svg className="check-part" viewBox="0 0 30 30" aria-hidden="true">
+      <circle cx={15} cy={15} r={14} fill="none" strokeWidth={2.5} strokeLinecap="round"
+        strokeDasharray={`${(C * part).toFixed(2)} ${C.toFixed(2)}`} transform="rotate(-90 15 15)" />
+    </svg>
+  );
+}
+
+export function CheckCircle({ checked, onToggle, label, part = 0, mine = false }) {
+  const partial = !checked && part > 0;
+  const cls = `check-circle${checked ? ' on' : ''}${partial ? ' part' : ''}${partial && mine ? ' mine' : ''}`;
+  const inner = (
+    <>
+      {partial && <PartRing part={part} />}
+      {(checked || (partial && mine)) && <Check size={partial ? 15 : 18} strokeWidth={3} />}
+    </>
+  );
   if (!onToggle) {
-    return (
-      <span className={`check-circle${checked ? ' on' : ''}`} aria-hidden="true">
-        {checked && <Check size={18} strokeWidth={3} />}
-      </span>
-    );
+    return <span className={cls} aria-hidden="true">{inner}</span>;
   }
   return (
     <button
       type="button"
-      className={`check-circle${checked ? ' on' : ''}`}
-      aria-pressed={!!checked}
+      className={cls}
+      aria-pressed={partial ? 'mixed' : !!checked}
       aria-label={label}
       title={label}
       onClick={(e) => { e.stopPropagation(); onToggle(); }}
     >
-      {checked && <Check size={18} strokeWidth={3} />}
+      {inner}
     </button>
   );
 }
